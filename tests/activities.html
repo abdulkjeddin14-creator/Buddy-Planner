@@ -1,0 +1,714 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Activity tests</title>
+<pre id="result">RUNNING</pre>
+<script type="module">
+  const result = document.querySelector("#result");
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  try {
+    const markup = await (await fetch("/index.html")).text();
+    const parsed = new DOMParser().parseFromString(markup, "text/html");
+    document.body.append(...parsed.body.children);
+    let pauseCalls = 0;
+    HTMLMediaElement.prototype.pause = function () { pauseCalls++; };
+    HTMLMediaElement.prototype.load = function () {};
+    const realFetch = window.fetch;
+    let fail = false;
+    let failCatalog = false;
+    let incompleteCatalog = false;
+    let failAudio = false;
+    let failText = false;
+    let delayedPath = "";
+    let releaseDelayed;
+    const requests = [];
+    const surahCatalog = Array.from({ length: 114 }, (_, i) => ({
+      number: i + 1, englishName: `Surah ${i + 1}`, name: `سورة ${i + 1}`,
+      numberOfAyahs: i === 0 ? 7 : i === 1 ? 286 : i === 111 ? 4 : 6,
+    }));
+    const audioCatalog = [
+      { identifier: "ar.alafasy", englishName: "Alafasy", language: "ar", type: "versebyverse", format: "audio" },
+      { identifier: "ar.husary", englishName: "Husary", language: "ar", type: "versebyverse", format: "audio" },
+      { identifier: "ar.abdulbasitmurattal", englishName: "Abdul Basit", language: "ar", type: "translation", format: "audio" },
+      { identifier: "ar.wholesurah", englishName: "Full Surah Reciter", language: "ar", type: "surahbysurah", format: "audio" },
+      { identifier: "en.translation", englishName: "Translation", language: "en", type: "versebyverse", format: "audio" },
+      ...Array.from({ length: 185 }, (_, i) => ({ identifier: `ar.reciter${i}`, englishName: `Reciter ${i}`,
+        language: "ar", type: i === 0 ? "future-format" : "surahbysurah", format: "audio" })),
+    ];
+    window.fetch = async (url, options) => {
+      if (!String(url).startsWith("https://api.alquran.cloud/")) return realFetch(url, options);
+      requests.push(String(url));
+      if (fail) throw new Error("offline");
+      const path = String(url).split("/v1/")[1];
+      if (path === delayedPath) {
+        return new Promise((resolve) => {
+          releaseDelayed = () => resolve({ ok: true, json: async () => ({ data: { text: "STALE TEXT" } }) });
+        });
+      }
+      const catalog = path === "surah" || path === "edition?format=audio";
+      if ((catalog && failCatalog) || (path.endsWith("/quran-uthmani") && failText) || (!catalog && !path.endsWith("/quran-uthmani") && failAudio)) {
+        throw new Error("service unavailable");
+      }
+      const data = path === "surah" ? (incompleteCatalog ? surahCatalog.slice(0, 113) : surahCatalog)
+        : path === "edition?format=audio" ? audioCatalog
+          : path.endsWith("/quran-uthmani") ? { text: "بِسْمِ ٱللَّهِ الرَّحْمَٰنِ الرَّحِيمِ" }
+            : { audio: `https://example.test/${encodeURIComponent(path)}.mp3` };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    let session;
+    class FakeRecognition {
+      constructor() { session = this; }
+      start() {}
+      stop() { this.onend(); }
+      abort() { this.onend?.(); }
+    }
+    window.SpeechRecognition = FakeRecognition;
+    let tones = 0;
+    let frequency;
+    window.AudioContext = class {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      createOscillator() {
+        return { type: "", frequency: { set value(value) { frequency = value; } },
+          connect() {}, start() { tones++; }, stop() {} };
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+    };
+    const { initActivities, openQuran, leaveQuran, compareWords } = await import("/activities.js");
+    const { newPlatformGame, stepPlatform, showPlatformWave, newCarGame, stepCar, openGames, leaveGames } = await import("/games.js");
+    const nativeFrame = window.requestAnimationFrame;
+    const nativeCancel = window.cancelAnimationFrame;
+    let frameId = 0;
+    const frames = new Map();
+    window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId; };
+    window.cancelAnimationFrame = (id) => frames.delete(id);
+    const pumpFrame = (time) => {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach((callback) => callback(time));
+    };
+    Math.random = () => 0;
+    initActivities();
+    document.querySelector("#app").hidden = false;
+    document.querySelector("#page-games").hidden = false;
+    check(compareWords("بِسْمِ ٱللَّهِ", "بسم الله") === true, "Arabic marks should be ignored");
+    check(compareWords("بسم الله", "بسم الرحمن") === false, "Different words should not match");
+    check(compareWords("بسم الله", "") === null, "Empty speech must not match");
+
+    const cards = [...document.querySelectorAll("#game-board button")];
+    check(cards.length === 8, "Game must contain eight cards");
+    cards[0].click();
+    cards[0].click();
+    check(document.querySelector("#game-score").textContent.includes("Moves: 0"), "One card cannot match itself");
+    document.querySelector("#game-reset").click();
+    check([...document.querySelectorAll("#game-board button")].every((card) => card.textContent === "❔"), "New game hides cards");
+    const shuffled = ["🌻", "🦋", "🍎", "🌙", "🌻", "🦋", "🍎", "🌙"];
+    for (let i = shuffled.length - 1; i > 0; i--) [shuffled[i], shuffled[0]] = [shuffled[0], shuffled[i]];
+    const newCards = [...document.querySelectorAll("#game-board button")];
+    for (const symbol of ["🌻", "🦋", "🍎", "🌙"]) {
+      shuffled.forEach((value, i) => { if (value === symbol) newCards[i].click(); });
+    }
+    check(document.querySelector("#game-score").textContent.includes("Pairs: 4 / 4"), "All matching pairs should count");
+    check(document.querySelector("#game-status").textContent.includes("all"), "Finishing the game should be celebrated");
+
+    const layouts = new Set();
+    const starLayouts = new Set();
+    const obstacleLayouts = new Set();
+    const goalPositions = new Set();
+    const platformCounts = new Set();
+    const platformShapes = new Set();
+    for (let level = 1; level <= 300; level++) {
+      const platform = newPlatformGame(level);
+      layouts.add(JSON.stringify(platform.platforms.map(({ x, y, w }) => [x, y, w])));
+      starLayouts.add(JSON.stringify(platform.stars));
+      obstacleLayouts.add(JSON.stringify(platform.obstacles));
+      goalPositions.add(platform.goal.x);
+      platformCounts.add(platform.platforms.length - 1);
+      platform.platforms.slice(1).forEach((ledge) => platformShapes.add(ledge.shape));
+      const walkTo = (x) => {
+        for (let i = 0; i < 300 && platform.x < x; i++) stepPlatform(platform, { right: true }, 1 / 60);
+      };
+      const jumpTo = (x) => {
+        stepPlatform(platform, { right: true, jump: true }, 1 / 60);
+        for (let i = 0; i < 150 && !platform.grounded; i++) {
+          stepPlatform(platform, { right: platform.x < x }, 1 / 60);
+        }
+      };
+      for (let i = 1; i < platform.platforms.length; i++) {
+        const target = platform.platforms[i];
+        const star = platform.stars.find((s) => s.y === target.y - 27 && s.x >= target.x && s.x <= target.x + target.w);
+        if (i > 1) {
+          const previous = platform.platforms[i - 1];
+          walkTo(previous.x + previous.w - 10);
+        }
+        jumpTo(target.x + 5);
+        if (star) walkTo(star.x - 13);
+        check(platform.grounded && Math.abs(platform.y + 32 - target.y) < 0.1, `Level ${level}, platform ${i} must be reachable`);
+      }
+      check(platform.collected === 3, `Level ${level} stars must be reachable`);
+      walkTo(620);
+      check(platform.won, `Level ${level} must be completable`);
+    }
+    check(layouts.size === 300, "All 300 levels should have different platform geometry");
+    check(starLayouts.size > 250 && obstacleLayouts.size > 250 && goalPositions.size === 5, "Star, obstacle and goal placements should vary");
+    check([3, 4, 5].every((count) => platformCounts.has(count)) && platformShapes.size >= 3, "Levels should vary platform counts and shapes");
+    for (const number of [1, 150, 300]) {
+      const chase = newPlatformGame(number);
+      const initialWave = chase.waveFront;
+      const initialX = chase.x;
+      stepPlatform(chase, { right: true, jump: true }, 0.05);
+      check(chase.waveFront > initialWave && chase.waveFront - initialWave < chase.x - initialX,
+        `Level ${number} wave should advance more slowly than the player`);
+      check(!showPlatformWave(chase), "The wave should be hidden at normal movement speed");
+      stepPlatform(chase, {}, 0.05);
+      check(!showPlatformWave(chase), "The wave should stay hidden during a fast vertical jump");
+      const idle = newPlatformGame(number);
+      stepPlatform(idle, {}, 0.05);
+      check(!showPlatformWave(idle), "An offscreen wave should not be revealed");
+      idle.waveFront = -0.5;
+      stepPlatform(idle, {}, 0.05);
+      check(showPlatformWave(idle), "The wave should appear when onscreen and the character is idle");
+      stepPlatform(idle, { right: true, jump: true }, 0.05);
+      check(showPlatformWave(idle), "The revealed wave should remain visible while moving quickly");
+    }
+    const hiddenCrossing = newPlatformGame(1);
+    hiddenCrossing.waveFront = -0.5;
+    stepPlatform(hiddenCrossing, { right: true }, 0.05);
+    check(!showPlatformWave(hiddenCrossing), "The onscreen wave should remain hidden until the player slows down");
+    stepPlatform(hiddenCrossing, {}, 0.05);
+    check(showPlatformWave(hiddenCrossing), "An onscreen wave should appear after the player slows down");
+    const slowMovement = newPlatformGame(1);
+    slowMovement.x = 613;
+    slowMovement.waveFront = 1;
+    stepPlatform(slowMovement, { right: true }, 0.05);
+    check(slowMovement.movementSpeed > 0 && showPlatformWave(slowMovement), "Slow movement should reveal the wave");
+    const waiting = newPlatformGame(150);
+    waiting.collected = 2;
+    waiting.stars = waiting.stars.slice(2);
+    let caught;
+    for (let i = 0; i < 250 && !caught; i++) caught = stepPlatform(waiting, {}, 0.05);
+    check(caught === "wave" && waiting.level === 150 && waiting.x === 25 && waiting.collected === 0 &&
+      waiting.stars.length === 3 && waiting.waveFront === -200 && !showPlatformWave(waiting),
+      "The wave should catch an idle player and reset the same level and its visibility");
+    const reverse = newPlatformGame(300);
+    reverse.x = 220;
+    reverse.y = 170;
+    reverse.grounded = false;
+    reverse.waveFront = 215;
+    check(stepPlatform(reverse, { left: true }, 0.05) === "wave", "A hidden wave must still catch a player moving into it");
+    const hit = newPlatformGame(22);
+    hit.collected = 2;
+    hit.stars = hit.stars.slice(2);
+    hit.x = 50;
+    hit.waveRevealed = true;
+    check(stepPlatform(hit, {}, 0) === "obstacle", "Touching a block should trigger a reset");
+    check(hit.level === 22 && hit.x === 25 && hit.y === 268 && hit.collected === 0 && hit.stars.length === 3 && !showPlatformWave(hit),
+      "A block must reset position and stars without changing the level");
+    const airborne = newPlatformGame(22);
+    airborne.x = 50;
+    airborne.y = 270;
+    airborne.vy = -100;
+    airborne.grounded = false;
+    check(stepPlatform(airborne, {}, 0) === "obstacle", "Touching a block while rising must reset the level");
+    airborne.x = 50;
+    airborne.y = 220;
+    airborne.vy = -100;
+    airborne.grounded = false;
+    check(stepPlatform(airborne, {}, 0) !== "obstacle", "A jump above a block must clear it");
+    const flag = newPlatformGame(1);
+    flag.x = flag.goal.x;
+    flag.y = 20;
+    flag.grounded = false;
+    flag.collected = 3;
+    flag.stars = [];
+    stepPlatform(flag, {}, 0);
+    check(!flag.won, "Being above the flag must not advance the level");
+    flag.y = 260;
+    stepPlatform(flag, {}, 0);
+    check(flag.won, "Touching the flag after collecting stars must finish the level");
+    const lockedFlag = newPlatformGame(1);
+    lockedFlag.x = lockedFlag.goal.x;
+    stepPlatform(lockedFlag, {}, 0);
+    check(!lockedFlag.won, "The flag should require all three stars");
+    const car = newCarGame();
+    car.lane = 2;
+    stepCar(car, 0.05, () => 0);
+    check(car.x > 320 && car.x < 425, "Car should glide between lanes");
+    for (let i = 0; i < 1200; i++) stepCar(car, 0.05, () => 0);
+    check(car.passed > 10, "Car game must continue past ten cones");
+    const crash = newCarGame();
+    crash.obstacles.push({ lane: 1, y: 240 });
+    crash.passed = 3;
+    check(stepCar(crash, 0.01) === "collision" && crash.over && crash.passed === 3,
+      "A barricade in the car's path must end the run and preserve the score");
+    const stopped = JSON.stringify(crash);
+    stepCar(crash, 0.01);
+    check(JSON.stringify(crash) === stopped, "A finished run must stop moving and scoring");
+    const fastCrash = newCarGame();
+    fastCrash.obstacles.push({ lane: 1, y: 230 });
+    check(stepCar(fastCrash, 0.7) === "collision", "A large step should not skip a barricade");
+
+    document.querySelector('[data-game="platform"]').click();
+    openGames("Amina");
+    check(!document.querySelector('[data-game-panel="platform"]').hidden, "Platform game must be selectable");
+    check(document.querySelector("#platform-level").options.length === 300, "All 300 levels must be selectable");
+    check(document.querySelector("#platform-character").options.length >= 5, "Several characters must be selectable");
+    const initialCharacter = document.querySelector("#platform-canvas").toDataURL();
+    document.querySelector("#platform-character").value = "🐰";
+    document.querySelector("#platform-character").dispatchEvent(new Event("change"));
+    check(document.querySelector("#platform-canvas").toDataURL() !== initialCharacter, "Character selection should change the character");
+    document.querySelector("#platform-level").value = "300";
+    document.querySelector("#platform-level").dispatchEvent(new Event("change"));
+    check(document.querySelector("#platform-status").textContent.includes("Level 300"), "Selecting a level must load it");
+    document.querySelector("#platform-level").value = "1";
+    document.querySelector("#platform-level").dispatchEvent(new Event("change"));
+    const firstLayout = document.querySelector("#platform-canvas").toDataURL();
+    document.querySelector("#platform-level").value = "2";
+    document.querySelector("#platform-level").dispatchEvent(new Event("change"));
+    check(document.querySelector("#platform-canvas").toDataURL() !== firstLayout, "Changing level should visibly change the scene");
+    document.querySelector("#platform-level").value = "1";
+    document.querySelector("#platform-level").dispatchEvent(new Event("change"));
+    document.querySelector("#platform-start").click();
+    check(!document.querySelector("#platform-pause").disabled, "Platform game should start");
+    const platformCanvas = document.querySelector("#platform-canvas");
+    const platformBefore = platformCanvas.toDataURL();
+    platformCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    pumpFrame(1000);
+    pumpFrame(1050);
+    platformCanvas.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    check(platformCanvas.toDataURL() !== platformBefore, "Arrow key should move the platform character");
+    const afterKey = platformCanvas.toDataURL();
+    const leftButton = document.querySelector('[data-platform="left"]');
+    leftButton.setPointerCapture = () => {};
+    leftButton.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, cancelable: true }));
+    pumpFrame(1100);
+    leftButton.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+    check(platformCanvas.toDataURL() !== afterKey, "On-screen control should move the platform character");
+    platformCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    for (let i = 1; i <= 10; i++) pumpFrame(1100 + i * 50);
+    platformCanvas.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    check(document.querySelector("#platform-status").textContent.includes("Back to the start"), "A block should visibly report the level reset");
+    check(platformCanvas.toDataURL() === platformBefore, "A block should return the character to the starting position");
+    document.querySelector("#platform-reset").click();
+    document.querySelector("#platform-start").click();
+    pumpFrame(2000);
+    for (let i = 1; i <= 175; i++) pumpFrame(2000 + i * 50);
+    const pixel = () => [...platformCanvas.getContext("2d").getImageData(1, 40, 1, 1).data].join(",");
+    const visibleWave = pixel();
+    check(visibleWave === "190,18,60,255", "The spike wave should be drawn while the player is idle");
+    document.querySelector("#platform-pause").click();
+    const pausedFrame = platformCanvas.toDataURL();
+    pumpFrame(1000000);
+    check(platformCanvas.toDataURL() === pausedFrame && frames.size === 0, "Pausing should freeze the wave");
+    document.querySelector("#platform-start").click();
+    pumpFrame(1000050);
+    check(pixel() === visibleWave, "Resuming must not advance the wave by the paused time");
+    platformCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    pumpFrame(1000100);
+    check(pixel() === visibleWave, "The revealed wave should stay visible while the player moves quickly");
+    platformCanvas.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    pumpFrame(1000150);
+    check(pixel() === visibleWave, "The wave should reappear when the player stops");
+    for (let i = 1; i <= 20; i++) pumpFrame(1000150 + i * 50);
+    check(document.querySelector("#platform-status").textContent.includes("spike wave caught"), "Wave contact should visibly explain the restart");
+    document.querySelector('[data-game="car"]').click();
+    check(document.querySelector("#platform-status").textContent.includes("Paused"), "Switching games should pause platform");
+    document.querySelector("#platform-reset").click();
+    check(document.querySelector("#platform-start").textContent === "Start", "Platform game should restart");
+
+    document.querySelector('[data-game="platform"]').click();
+    const levelPicker = document.querySelector("#platform-level");
+    const playLevel = (number) => {
+      levelPicker.value = String(number);
+      levelPicker.dispatchEvent(new Event("change"));
+      document.querySelector("#platform-start").click();
+      let time = 3000;
+      pumpFrame(time);
+      const model = newPlatformGame(number);
+      let rightDown = false;
+      const advance = (right, jump = false) => {
+        if (right !== rightDown) {
+          platformCanvas.dispatchEvent(new KeyboardEvent(right ? "keydown" : "keyup", { key: "ArrowRight", bubbles: true, cancelable: true }));
+          rightDown = right;
+        }
+        if (jump) platformCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+        stepPlatform(model, { right, jump }, 1 / 60);
+        time += 1000 / 60;
+        pumpFrame(time);
+      };
+      for (let i = 1; i < model.platforms.length; i++) {
+        const target = model.platforms[i];
+        const star = model.stars.find((s) => s.y === target.y - 27 && s.x >= target.x && s.x <= target.x + target.w);
+        const previous = model.platforms[i - 1];
+        const launch = i === 1 ? model.x : previous.x + previous.w - 10;
+        for (let steps = 0; steps < 300 && model.x < launch; steps++) advance(true);
+        advance(true, true);
+        for (let steps = 0; steps < 150 && !model.grounded; steps++) advance(model.x < target.x + 5);
+        if (star) for (let steps = 0; steps < 100 && model.x < star.x - 13; steps++) advance(true);
+        check(model.grounded && Math.abs(model.y + 32 - target.y) < 0.1, `UI test should reach platform ${i} on level ${number}`);
+      }
+      for (let steps = 0; steps < 300 && !model.won && model.x < 620; steps++) advance(true);
+      check(model.won && document.querySelector("#platform-status").textContent.includes("complete"), `Level ${number} should complete in the UI`);
+      return time;
+    };
+    const finishedAt = playLevel(1);
+    check(levelPicker.value === "2" && document.querySelector("#platform-status").textContent.includes("Level 2"), "Flag should automatically load level two");
+    check(pixel() !== visibleWave, "A new level should reset wave visibility");
+    check(!document.querySelector("#platform-pause").disabled, "Next level should keep running");
+    check(localStorage.getItem("buddy-platform-level:Amina") === "2", "Automatic progression should save the new level");
+    for (let i = 1; i <= 175; i++) pumpFrame(finishedAt + i * 50);
+    check(pixel() === "190,18,60,255" && levelPicker.value === "2", "A fresh wave should pursue the player in the next level");
+    playLevel(2);
+    check(levelPicker.value === "3", "The four-platform layout should advance");
+    playLevel(3);
+    check(levelPicker.value === "4", "The five-platform layout should advance");
+    playLevel(300);
+    check(levelPicker.value === "300" && document.querySelector("#platform-status").textContent.includes("finished") && document.querySelector("#platform-pause").disabled,
+      "Final level should finish without starting level 301");
+    openGames("Omar");
+    check(levelPicker.value === "1" && document.querySelector("#platform-character").value === "🐱", "A different account should start with its own preferences");
+    openGames("Amina");
+    check(levelPicker.value === "300" && document.querySelector("#platform-character").value === "🐰", "Level and character should be remembered per account");
+
+    document.querySelector('[data-game="car"]').click();
+    document.querySelector("#car-start").click();
+    check(!document.querySelector("#car-pause").disabled, "Car game should start");
+    const carCanvas = document.querySelector("#car-canvas");
+    const carBefore = carCanvas.toDataURL();
+    carCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    pumpFrame(2000);
+    pumpFrame(2050);
+    check(carCanvas.toDataURL() !== carBefore, "Arrow key should move the car");
+    const carAfter = carCanvas.toDataURL();
+    document.querySelector('[data-car="right"]').click();
+    pumpFrame(2100);
+    check(carCanvas.toDataURL() !== carAfter, "Car button should change lanes");
+    leaveGames();
+    check(document.querySelector("#car-status").textContent.includes("Paused"), "Leaving games should pause the car");
+    document.querySelector("#car-reset").click();
+    check(document.querySelector("#car-start").textContent === "Start", "Car game should restart");
+    document.querySelector("#car-start").click();
+    document.querySelector('[data-car="left"]').click();
+    pumpFrame(5000);
+    for (let i = 1; i <= 80 && !document.querySelector("#car-status").textContent.includes("Game over"); i++) pumpFrame(5000 + i * 50);
+    check(document.querySelector("#car-status").textContent.includes("Score: 0") &&
+      document.querySelector("#car-pause").disabled && document.querySelector("#car-start").textContent === "Play again",
+      "A collision should stop the game and display its final score");
+    check(frames.size === 0, "A collision must stop scheduling animation frames");
+    document.querySelector("#car-start").click();
+    check(!document.querySelector("#car-pause").disabled && document.querySelector("#car-status").textContent.includes("dodged: 0"),
+      "Play again should start a fresh run");
+    document.querySelector("#car-reset").click();
+    document.querySelector('[data-game="stars"]').click();
+    const starButton = document.querySelector("#stars-board button");
+    starButton.focus();
+    starButton.click();
+    check(document.activeElement === starButton, "Star hunt should keep keyboard focus after a turn");
+    document.querySelector("#stars-reset").click();
+    for (let i = 0; i < 25; i++) document.querySelector("#stars-board button").click();
+    check(document.querySelector("#stars-score").textContent.includes("Stars: 25"), "Star hunt should continue past ten tries");
+    check([...document.querySelectorAll("#stars-board button")].every((button) => !button.disabled), "Star hunt should remain playable");
+    document.querySelector("#stars-reset").click();
+    check(document.querySelector("#stars-score").textContent.includes("Tries: 0"), "Star hunt should reset");
+    document.querySelector('[data-game="noughts"]').click();
+    for (const index of [4, 3, 5]) document.querySelectorAll("#noughts-board button")[index].click();
+    check(document.querySelector("#noughts-status").textContent.includes("won"), "Tic-tac-toe should detect a win");
+    document.querySelector("#noughts-reset").click();
+    check([...document.querySelectorAll("#noughts-board button")].every((button) => !button.disabled), "Tic-tac-toe should reset");
+    window.requestAnimationFrame = nativeFrame;
+    window.cancelAnimationFrame = nativeCancel;
+
+    failCatalog = true;
+    openQuran();
+    await tick();
+    check(document.querySelector("#quran-loading").textContent.includes("complete Quran catalog"), "Catalog errors should be visible");
+    check(!document.querySelector("#quran-retry").hidden && document.querySelector("#quran-surah").disabled &&
+      document.querySelector("#quran-reciter-toggle").disabled, "Catalog failure should offer retry and disable the picker");
+    failCatalog = false;
+    incompleteCatalog = true;
+    document.querySelector("#quran-retry").click();
+    await tick();
+    check(document.querySelector("#quran-surah").disabled && !document.querySelector("#quran-retry").hidden,
+      "An incomplete catalog must not be presented as complete");
+    incompleteCatalog = false;
+    document.querySelector("#quran-retry").click();
+    await tick();
+    check(document.querySelector("#quran-surah").options.length === 114, "All 114 surahs should be available");
+    check(document.querySelector("#quran-reciter").options.length === 190, "The complete audio catalog should be available");
+    check(document.querySelector("#quran-text").textContent.includes("بِسْمِ"), "Verse should load");
+    check(!document.querySelector("#quran-record").disabled, "Recording should be enabled after load");
+    document.querySelector("#page-quran").hidden = false;
+    const pickerToggle = document.querySelector("#quran-reciter-toggle");
+    const pickerPanel = document.querySelector("#quran-reciter-panel");
+    const pickerSearch = document.querySelector("#quran-reciter-search");
+    const pickerList = document.querySelector("#quran-reciter-list");
+    pickerToggle.click();
+    check(!pickerPanel.hidden && pickerToggle.getAttribute("aria-expanded") === "true" &&
+      pickerList.querySelectorAll('[role="option"]').length === 190, "The compact picker must offer all editions");
+    pickerSearch.value = "husary";
+    pickerSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    check(pickerList.querySelectorAll('[role="option"]').length === 1, "The picker should filter by reciter");
+    pickerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    check(document.activeElement.dataset.edition === "ar.husary", "Arrow keys should focus a matching edition");
+    document.activeElement.click();
+    await tick();
+    check(document.querySelector("#quran-reciter").value === "ar.husary" && pickerPanel.hidden &&
+      pickerToggle.textContent.includes("Husary") && document.activeElement === pickerToggle &&
+      requests.some((url) => url.endsWith("/ayah/1:1/ar.husary")), "Choosing a reciter should update playback and return focus");
+    pickerToggle.click();
+    check(pickerList.querySelector('[data-edition="ar.husary"]').getAttribute("aria-selected") === "true",
+      "Reopening the picker should show the selected edition");
+    pickerSearch.value = "no matching reciter";
+    pickerSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    check(document.querySelector("#quran-reciter-count").textContent.includes("No matching"), "No results should be explained");
+    pickerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    check(pickerPanel.hidden && document.activeElement === pickerToggle, "Escape should close the picker and return focus");
+    document.querySelector("#quran-surah").value = "114";
+    document.querySelector("#quran-surah").dispatchEvent(new Event("change"));
+    document.querySelector("#quran-verse").value = "6";
+    document.querySelector("#quran-verse").dispatchEvent(new Event("change"));
+    document.querySelector("#quran-reciter").value = "ar.husary";
+    document.querySelector("#quran-reciter").dispatchEvent(new Event("change"));
+    await tick();
+    check(requests.some((url) => url.endsWith("/ayah/114:6/ar.husary")), "A late surah and different verse reciter should load");
+    check(document.querySelector("#quran-audio-mode").textContent.includes("selected verse"), "Single-verse playback must be labeled");
+    document.querySelector("#quran-surah").value = "2";
+    document.querySelector("#quran-surah").dispatchEvent(new Event("change"));
+    check(document.querySelector("#quran-verse").options.length === 286, "Long surahs should offer every verse");
+    delayedPath = "ayah/2:10/quran-uthmani";
+    document.querySelector("#quran-verse").value = "10";
+    document.querySelector("#quran-verse").dispatchEvent(new Event("change"));
+    document.querySelector("#quran-verse").value = "11";
+    document.querySelector("#quran-verse").dispatchEvent(new Event("change"));
+    await tick();
+    releaseDelayed();
+    delayedPath = "";
+    await tick();
+    check(!document.querySelector("#quran-text").textContent.includes("STALE"), "Late responses must not replace the current verse");
+    document.querySelector("#quran-verse").value = "255";
+    document.querySelector("#quran-verse").dispatchEvent(new Event("change"));
+    document.querySelector("#quran-reciter").value = "ar.wholesurah";
+    document.querySelector("#quran-reciter").dispatchEvent(new Event("change"));
+    await tick();
+    check(requests.some((url) => url.endsWith("/surah/2/ar.wholesurah")), "Whole-surah editions must use the surah endpoint");
+    check(requests.some((url) => url.endsWith("/ayah/2:255/quran-uthmani")), "The selected verse text should still load");
+    check(document.querySelector("#quran-audio-mode").textContent.includes("whole surah"), "Whole-surah playback must be labeled");
+    const surahAudio = document.querySelector("#quran-audio").getAttribute("src");
+    const surahRequests = requests.filter((url) => url.endsWith("/surah/2/ar.wholesurah")).length;
+    const pausesBeforeVerseChange = pauseCalls;
+    document.querySelector("#quran-verse").value = "256";
+    document.querySelector("#quran-verse").dispatchEvent(new Event("change"));
+    await tick();
+    check(document.querySelector("#quran-audio").getAttribute("src") === surahAudio &&
+      requests.filter((url) => url.endsWith("/surah/2/ar.wholesurah")).length === surahRequests &&
+      pauseCalls === pausesBeforeVerseChange,
+      "Changing verse should not interrupt the same whole-surah recording");
+    document.querySelector("#quran-audio").dispatchEvent(new Event("error"));
+    check(!document.querySelector("#quran-retry").hidden, "Audio playback errors should offer retry");
+    document.querySelector("#quran-retry").click();
+    await tick();
+    check(requests.filter((url) => url.endsWith("/surah/2/ar.wholesurah")).length === surahRequests + 1,
+      "Retrying a failed whole-surah recording should reload it");
+    failAudio = true;
+    document.querySelector("#quran-reciter").value = "ar.abdulbasitmurattal";
+    document.querySelector("#quran-reciter").dispatchEvent(new Event("change"));
+    await tick();
+    check(document.querySelector("#quran-loading").textContent.includes("recording") && !document.querySelector("#quran-record").disabled,
+      "Practice should remain available when just the recording fails");
+    failAudio = false;
+    failText = true;
+    document.querySelector("#quran-retry").click();
+    await tick();
+    check(document.querySelector("#quran-loading").textContent.includes("verse text") && document.querySelector("#quran-record").disabled &&
+      document.querySelector("#quran-audio").getAttribute("src"), "Audio should remain playable when just the text fails");
+    failText = false;
+    document.querySelector("#quran-reciter").value = "ar.reciter0";
+    document.querySelector("#quran-reciter").dispatchEvent(new Event("change"));
+    await tick();
+    check(document.querySelector("#quran-loading").textContent.includes("not supported") && !document.querySelector("#quran-record").disabled,
+      "Unknown catalog formats should be visible without blocking verse practice");
+    document.querySelector("#quran-surah").value = "1";
+    document.querySelector("#quran-surah").dispatchEvent(new Event("change"));
+    document.querySelector("#quran-reciter").value = "ar.alafasy";
+    document.querySelector("#quran-reciter").dispatchEvent(new Event("change"));
+    await tick();
+    document.querySelector("#quran-sound").value = "off";
+    document.querySelector("#quran-record").click();
+    check(session.lang === "ar-SA", "Recognition should use Arabic");
+    session.onresult({ results: [[{ transcript: "بسم الله الرحمن الرحيم" }]] });
+    document.querySelector("#quran-stop").click();
+    check(document.querySelector("#quran-result").textContent.includes("look similar"), "Matching speech should be compared");
+    check(document.querySelector("#quran-result").textContent.includes("tajweed"), "Match must not claim tajweed correctness");
+    document.querySelector("#quran-record").click();
+    session.onresult({ results: [[{ transcript: "بسم الله" }]] });
+    document.querySelector("#quran-stop").click();
+    check(document.querySelector("#quran-result").textContent.includes("look different"), "Missing words should be reported");
+    check(document.querySelector("#quran-differences").textContent.includes("الرحمن"), "Possible missing words should be shown");
+    check(tones === 0, "Off should not play feedback");
+    document.querySelector("#quran-sound").value = "bell";
+    document.querySelector("#sound-preview").click();
+    check(tones === 1 && frequency === 880, "Sound preview should play the chosen sound");
+    document.querySelector("#quran-record").click();
+    session.onresult({ results: [[{ transcript: "بسم الله" }]] });
+    document.querySelector("#quran-stop").click();
+    check(tones === 2, "Different words should play the chosen feedback sound");
+    document.querySelector("#quran-record").click();
+    session.onerror({ error: "not-allowed" });
+    session.onend();
+    check(document.querySelector("#quran-status").textContent.includes("blocked"), "Permission errors should be visible");
+    document.querySelector("#quran-record").click();
+    leaveQuran();
+    check(document.querySelector("#quran-stop").disabled, "Leaving must stop recognition");
+    fail = true;
+    openQuran();
+    await tick();
+    check(document.querySelector("#quran-loading").textContent.includes("Could not load"), "Service errors should be visible");
+    check(document.querySelector("#quran-record").disabled, "Failed load must not allow stale comparison");
+    document.querySelector("#quran-surah").value = "112";
+    document.querySelector("#quran-surah").dispatchEvent(new Event("change"));
+    check(document.querySelector("#quran-verse").options.length === 4, "Surah change must update verse options");
+
+    const frame = document.createElement("iframe");
+    frame.style.width = "320px";
+    frame.style.height = "480px";
+    frame.src = "/index.html";
+    document.body.append(frame);
+    await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    const app = frame.contentDocument;
+    for (let i = 0; i < 50 && app.querySelector("#app").hidden; i++) await tick();
+    check(!app.querySelector("#app").hidden, "Planner must still sign in");
+    check(!app.querySelector("#page-talk").hidden, "Talk should remain the default page");
+    frame.contentWindow.location.hash = "games";
+    await tick();
+    check(!app.querySelector("#page-games").hidden && app.querySelector("#page-talk").hidden, "Games navigation must show its own page");
+    app.querySelector('[data-game="car"]').click();
+    app.querySelector("#car-start").click();
+    frame.contentWindow.fetch = window.fetch;
+    fail = false;
+    frame.contentWindow.location.hash = "quran";
+    await tick();
+    await tick();
+    check(!app.querySelector("#page-quran").hidden && app.querySelector("#page-games").hidden, "Quran navigation must show its own page");
+    check(app.querySelector("#car-status").textContent.includes("Paused"), "Changing pages should pause active games");
+    check(app.querySelector("#quran-text").textContent.includes("بِسْمِ"), "Quran page must load the selected verse");
+    app.querySelector("#quran-reciter-toggle").click();
+    const narrowPanel = app.querySelector("#quran-reciter-panel");
+    const narrowList = app.querySelector("#quran-reciter-list");
+    check(!narrowPanel.hidden && narrowPanel.getBoundingClientRect().width <= frame.contentWindow.innerWidth &&
+      narrowList.clientHeight <= frame.contentWindow.innerHeight * 0.35 + 1 &&
+      narrowList.scrollHeight > narrowList.clientHeight,
+      "On a narrow screen the picker must fit and keep the catalog in a bounded scrollable list");
+    check(narrowPanel.getBoundingClientRect().left >= 0 && narrowPanel.getBoundingClientRect().right <= frame.contentWindow.innerWidth,
+      "The compact picker must not overflow the narrow viewport horizontally");
+    frame.contentWindow.location.hash = "calendar";
+    await tick();
+    check(!app.querySelector("#page-calendar").hidden && app.querySelector("#page-games").hidden, "Calendar navigation must still work");
+
+    let studyFailure = false;
+    let copilotAvailable = true;
+    let delayedStudy = false;
+    let finishStudy;
+    const studyRequests = [];
+    const markdownAnswer = `# Fractions
+
+Try **equal parts** and *practice* with \`1/2\`.
+
+- First item
+- Second item
+
+1. One
+2. Two
+
+[Example](https://example.com/learn) [bad](javascript:alert(1)) [data](data:text/html,hi)
+
+\`\`\`js
+const part = 1 / 2;
+\`\`\`
+
+<img src=x onerror="window.pwned=1"><svg onload="window.pwned=2"></svg>
+
+![hidden](https://example.com/image.png)`;
+    frame.contentWindow.fetch = async (url, options = {}) => {
+      const path = String(url);
+      if (path === "/api/me") return new Response(JSON.stringify({ username: "Test", copilot: copilotAvailable, email: "", mail_error: "" }), { status: 200 });
+      if (path === "/api/login" || path === "/api/logout") return new Response("{}", { status: 200 });
+      if (path === "/api/study") {
+        studyRequests.push(JSON.parse(options.body));
+        if (delayedStudy) return new Promise((resolve) => { finishStudy = () => resolve(new Response(JSON.stringify({ answer: "Old answer" }), { status: 200 })); });
+        return new Response(JSON.stringify(studyFailure ? { error: "Copilot is unavailable" } : { answer: markdownAnswer }),
+          { status: studyFailure ? 502 : 200 });
+      }
+      return window.fetch(url, options);
+    };
+    frame.contentWindow.location.hash = "learn";
+    await tick();
+    check(!app.querySelector("#page-learn").hidden && app.querySelector("#page-calendar").hidden,
+      "Learn should be a separate page");
+    const question = app.querySelector("#learn-question");
+    const learnForm = app.querySelector("#learn-form");
+    question.value = "How do fractions work?";
+    learnForm.requestSubmit();
+    await tick();
+    const renderedAnswer = app.querySelector(".learn-answer");
+    check(studyRequests.length === 1 && studyRequests[0].history.length === 0 &&
+      renderedAnswer.querySelector("h3").textContent === "Fractions" &&
+      renderedAnswer.querySelector("strong").textContent === "equal parts" &&
+      renderedAnswer.querySelector("em").textContent === "practice" &&
+      renderedAnswer.querySelector("ul li") && renderedAnswer.querySelector("ol li") &&
+      renderedAnswer.querySelector("pre code").textContent.includes("const part = 1 / 2") &&
+      renderedAnswer.querySelector("pre").tabIndex === 0,
+      "The helper should render accessible headings, emphasis, lists and code");
+    const safeLink = renderedAnswer.querySelector('a[href="https://example.com/learn"]');
+    check(safeLink && safeLink.target === "_blank" && safeLink.rel.includes("noopener") &&
+      [...renderedAnswer.querySelectorAll("a[href]")].every((link) => /^https?:/.test(link.href)) &&
+      !renderedAnswer.querySelector("img, svg, script") && !frame.contentWindow.pwned,
+      "Markdown must not run HTML, load images or allow unsafe links");
+    question.value = "Can you give me a hint?";
+    learnForm.requestSubmit();
+    await tick();
+    check(studyRequests[1].history.length === 1 && studyRequests[1].history[0].question === "How do fractions work?" &&
+      studyRequests[1].history[0].answer === markdownAnswer,
+      "Follow-up questions should include the preceding conversation");
+    for (let i = 0; i < 4; i++) {
+      question.value = `Follow-up ${i}`;
+      learnForm.requestSubmit();
+      await tick();
+    }
+    check(studyRequests[5].history.length === 4 && studyRequests[5].history[0].question === "Can you give me a hint?",
+      "Only the four latest exchanges should be sent for follow-up questions");
+    studyFailure = true;
+    question.value = "Please explain more";
+    learnForm.requestSubmit();
+    await tick();
+    check(app.querySelector("#learn-status").textContent.includes("Copilot is unavailable") &&
+      question.value === "Please explain more", "Request errors should be visible without losing the question");
+    app.querySelector("#learn-clear").click();
+    check(!app.querySelector("#learn-conversation").textContent && !question.value, "Clear should remove the conversation and draft");
+    studyFailure = false;
+    delayedStudy = true;
+    question.value = "An old question";
+    learnForm.requestSubmit();
+    await tick();
+    app.querySelector("#logout").click();
+    await tick();
+    copilotAvailable = false;
+    app.querySelector("#username").value = "test";
+    app.querySelector("#password").value = "password123";
+    app.querySelector('#auth-form button[value="login"]').click();
+    await tick();
+    finishStudy();
+    await tick();
+    check(app.querySelector("#learn-submit").disabled && app.querySelector("#learn-availability").textContent.includes("isn't installed") &&
+      !app.querySelector("#learn-conversation").textContent, "A new account must not see an old pending answer, and unavailable Copilot must be explained");
+    frame.remove();
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = `FAIL: ${error.stack || error.message}`;
+  }
+</script>

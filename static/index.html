@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buddy Planner</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <section id="auth" hidden>
+    <form id="auth-form" class="card">
+      <h1>Buddy Planner</h1>
+      <label>Username <input id="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <label>Invitation code (only needed online to create an account) <input id="invitation" type="password" autocomplete="off" maxlength="200"></label>
+      <p id="auth-error" class="error" role="alert"></p>
+      <button type="submit" value="login" class="primary">Sign in</button>
+      <button type="submit" value="register">Create account</button>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <header>
+      <h1>✨ Buddy Planner</h1>
+      <nav>
+        <a href="#talk">🎤 Talk</a>
+        <a href="#calendar">📅 Calendar</a>
+        <a href="#learn">📚 Learn</a>
+        <a href="#games">🎲 Games</a>
+        <a href="#quran">📖 Quran</a>
+      </nav>
+      <span id="who"></span>
+      <button id="settings-button">Email reminders</button>
+      <button id="logout">Sign out</button>
+    </header>
+    <p id="mail-warning" class="error" hidden></p>
+    <div id="backgrounds" role="group" aria-label="Background for this page">
+      <span>🎨 Background</span>
+      <button type="button" data-bg="aurora" title="Aurora" aria-label="Aurora"></button>
+      <button type="button" data-bg="sunset" title="Sunset" aria-label="Sunset"></button>
+      <button type="button" data-bg="ocean" title="Ocean" aria-label="Ocean"></button>
+      <button type="button" data-bg="forest" title="Forest" aria-label="Forest"></button>
+      <button type="button" data-bg="candy" title="Candy dots" aria-label="Candy dots"></button>
+      <button type="button" data-bg="night" title="Starry night" aria-label="Starry night"></button>
+      <button type="button" data-bg="plain" title="Plain white" aria-label="Plain white"></button>
+    </div>
+
+    <section id="page-talk" class="page">
+      <div class="hello">
+        <h2 id="greeting"></h2>
+        <p id="cheer"></p>
+      </div>
+
+      <form id="command-form" class="card">
+        <button type="button" id="mic" class="primary" aria-pressed="false">🎤 Speak</button>
+        <p id="status" aria-live="polite"></p>
+        <p id="heard"></p>
+        <div class="row">
+          <input id="command" aria-label="Tell Buddy" placeholder="Or type it here…" autocomplete="off">
+          <button type="submit">Add</button>
+          <label class="upload">📷 From picture <input id="picture" type="file" accept="image/*" hidden></label>
+        </div>
+        <div id="ideas">
+          <button type="button">📖 Quran time Monday at 7pm</button>
+          <button type="button">📚 Study tomorrow at 5pm</button>
+          <button type="button">🩺 Doctor next Friday at 10am</button>
+          <button type="button">🏋️ Gym every Saturday at 11am</button>
+        </div>
+        <div class="options">
+          <label><input type="checkbox" id="wake"> Hands-free: listen for “Hey Buddy”</label>
+          <label><input type="checkbox" id="speak-back" checked> Read replies aloud</label>
+          <label>Add my event
+            <select id="pause">
+              <option value="done">when I press Done or say “that's it”</option>
+              <option value="5">after a 5 second pause</option>
+              <option value="10">after a 10 second pause</option>
+            </select>
+          </label>
+        </div>
+        <p id="copilot-hint"></p>
+        <div id="added"></div>
+      </form>
+
+      <div class="card">
+        <h3>⏳ Coming up</h3>
+        <ul id="upcoming"></ul>
+      </div>
+    </section>
+
+    <section id="page-calendar" class="page">
+      <div id="calendar" class="card"></div>
+    </section>
+
+    <section id="page-learn" class="page" hidden>
+      <div class="card activity">
+        <h2>📚 Learning helper</h2>
+        <p>Ask about homework or a course. Buddy can explain ideas, give hints and help you decide what to try next.</p>
+        <p class="notice">When you ask, your question and up to four recent question-and-answer pairs are sent to GitHub Copilot. Don't include private or personal information. Answers can be wrong; check them with your teacher or course materials.</p>
+        <p id="learn-availability" role="status"></p>
+        <form id="learn-form">
+          <label for="learn-question">Your question</label>
+          <textarea id="learn-question" rows="4" maxlength="2000" required placeholder="For example: How do fractions work?"></textarea>
+          <div class="row">
+            <button type="submit" id="learn-submit" class="primary">Ask Buddy</button>
+            <button type="button" id="learn-clear">Clear conversation</button>
+          </div>
+        </form>
+        <p id="learn-status" role="status" aria-live="polite"></p>
+        <div id="learn-conversation" aria-label="Learning conversation" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="page-games" class="page" hidden>
+      <div class="card activity">
+        <h2>🎮 Buddy Arcade</h2>
+        <p>Choose a game to play. Your games stay on this device.</p>
+        <div id="game-picker" class="game-picker" role="group" aria-label="Choose a game">
+          <button type="button" data-game="memory" aria-pressed="true">🌻 Memory</button>
+          <button type="button" data-game="platform" aria-pressed="false">🌈 Platform adventure</button>
+          <button type="button" data-game="car" aria-pressed="false">🚗 Car dodge</button>
+          <button type="button" data-game="stars" aria-pressed="false">⭐ Star hunt</button>
+          <button type="button" data-game="noughts" aria-pressed="false">⭕ Tic-tac-toe</button>
+        </div>
+      </div>
+      <div class="card activity" data-game-panel="memory">
+        <h2>🎲 Memory garden</h2>
+        <p>Find the matching pairs. Take your time!</p>
+        <div class="row"><button id="game-reset" type="button">New game</button><span id="game-score" aria-live="polite"></span></div>
+        <div id="game-board" class="game-board" aria-label="Memory matching game"></div>
+        <p id="game-status" aria-live="polite"></p>
+      </div>
+      <div class="card activity" data-game-panel="platform" hidden>
+        <h2>🌈 Platform adventure</h2>
+        <p>Collect all three stars, then touch the flag to go straight to the next level. Jump over the red blocks: touching one restarts the level! Use ← → and Space or the buttons.</p>
+        <p>A slow spike wave starts offscreen to the left and restarts the level if it catches you. It first appears when you stop or move slowly, then stays visible. Pause freezes it.</p>
+        <div class="quran-controls">
+          <label>Character <select id="platform-character">
+            <option value="🐱">🐱 Cat</option>
+            <option value="🐰">🐰 Rabbit</option>
+            <option value="🦖">🦖 Dinosaur</option>
+            <option value="🤖">🤖 Robot</option>
+            <option value="🧑‍🚀">🧑‍🚀 Astronaut</option>
+            <option value="🐧">🐧 Penguin</option>
+          </select></label>
+          <label>Level <select id="platform-level"></select></label>
+        </div>
+        <canvas id="platform-canvas" class="arcade-canvas" width="640" height="320" tabindex="0" aria-label="Platform adventure. Use left and right arrows to move and space to jump. Avoid red blocks and the spike wave chasing from the left."></canvas>
+        <p id="platform-status" role="status">Press Start to play.</p>
+        <div class="game-controls">
+          <button type="button" id="platform-start" class="primary">Start</button>
+          <button type="button" id="platform-pause" disabled>Pause</button>
+          <button type="button" id="platform-reset">Restart</button>
+          <button type="button" data-platform="left">⬅ Left</button>
+          <button type="button" data-platform="jump">⬆ Jump</button>
+          <button type="button" data-platform="right">Right ➡</button>
+        </div>
+      </div>
+      <div class="card activity" data-game-panel="car" hidden>
+        <h2>🚗 Car dodge</h2>
+        <p>Move smoothly between lanes with ← → or the buttons. Dodge as many barricades as you can; touching one ends your drive and shows your score.</p>
+        <canvas id="car-canvas" class="arcade-canvas" width="640" height="320" tabindex="0" aria-label="Car dodge. Use left and right arrows to change lanes."></canvas>
+        <p id="car-status" role="status">Press Start to play.</p>
+        <div class="game-controls">
+          <button type="button" id="car-start" class="primary">Start</button>
+          <button type="button" id="car-pause" disabled>Pause</button>
+          <button type="button" id="car-reset">Restart</button>
+          <button type="button" data-car="left">⬅ Left</button>
+          <button type="button" data-car="right">Right ➡</button>
+        </div>
+      </div>
+      <div class="card activity" data-game-panel="stars" hidden>
+        <h2>⭐ Star hunt</h2>
+        <p>Find the star! Keep playing and see how many you can collect.</p>
+        <div class="row"><button id="stars-reset" type="button">New game</button><span id="stars-score" aria-live="polite"></span></div>
+        <div id="stars-board" class="stars-board" aria-label="Star hunt board"></div>
+        <p id="stars-status" aria-live="polite"></p>
+      </div>
+      <div class="card activity" data-game-panel="noughts" hidden>
+        <h2>⭕ Tic-tac-toe</h2>
+        <p>You are X; Buddy is O. Get three in a row!</p>
+        <button id="noughts-reset" type="button">New game</button>
+        <div id="noughts-board" class="stars-board" aria-label="Tic-tac-toe board"></div>
+        <p id="noughts-status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="page-quran" class="page" hidden>
+      <div class="card activity">
+        <h2>📖 Listen and practice</h2>
+        <p>Choose a surah, verse and audio edition. Listen first, then try the selected verse yourself.</p>
+        <div class="quran-controls">
+          <label>Surah <select id="quran-surah" disabled></select></label>
+          <label>Verse <select id="quran-verse" disabled></select></label>
+          <div id="quran-reciter-picker" class="reciter-picker">
+            <span id="quran-reciter-label">Reciter or audio edition</span>
+            <select id="quran-reciter" disabled hidden></select>
+            <button id="quran-reciter-toggle" type="button" disabled aria-expanded="false" aria-controls="quran-reciter-panel" aria-labelledby="quran-reciter-label quran-reciter-value">
+              <span id="quran-reciter-value">Loading audio editions…</span><span aria-hidden="true">▾</span>
+            </button>
+            <div id="quran-reciter-panel" class="reciter-panel" hidden>
+              <label>Search reciters <input id="quran-reciter-search" type="search" autocomplete="off" aria-describedby="quran-reciter-help"></label>
+              <p id="quran-reciter-help" class="notice">Type a name or use the arrow keys to choose.</p>
+              <p id="quran-reciter-count" class="notice" role="status"></p>
+              <div id="quran-reciter-list" class="reciter-list" role="listbox" aria-label="Audio editions" tabindex="0"></div>
+            </div>
+          </div>
+        </div>
+        <p id="quran-loading" role="status"></p>
+        <button id="quran-retry" type="button" hidden>Retry</button>
+        <p id="quran-text" lang="ar" dir="rtl"></p>
+        <audio id="quran-audio" controls preload="none" aria-label="Selected verse recitation"></audio>
+        <p id="quran-audio-mode" class="notice"></p>
+        <p class="notice">Catalog, verse and audio are loaded from AlQuran Cloud and Islamic Network. Internet is required. Some editions play a whole surah or contain translations; individual recordings may be unavailable.</p>
+      </div>
+      <div class="card activity">
+        <h3>🎤 Try this verse</h3>
+        <p>Speech recognition can mishear Arabic. This only compares recognized words; it cannot judge pronunciation or tajweed. Ask a knowledgeable teacher to help you learn.</p>
+        <p class="notice">When you start, your browser's speech service may send microphone audio to its provider (Chrome uses Google). No recording is saved by Buddy Planner.</p>
+        <div class="quran-controls">
+          <label>Sound for possible differences <select id="quran-sound">
+            <option value="chime">Chime</option>
+            <option value="bell">Bell</option>
+            <option value="pop">Pop</option>
+            <option value="off">No sound</option>
+          </select></label>
+          <button type="button" id="sound-preview">Try sound</button>
+        </div>
+        <div class="row">
+          <button type="button" id="quran-record" class="primary" disabled>🎤 Start reciting</button>
+          <button type="button" id="quran-stop" disabled>Finish</button>
+        </div>
+        <p id="quran-status" role="status" aria-live="polite"></p>
+        <p id="quran-heard" lang="ar" dir="auto"></p>
+        <p id="quran-result" aria-live="polite"></p>
+        <p id="quran-differences" dir="auto"></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="event-dialog">
+    <form id="event-form" method="dialog">
+      <h2 id="event-heading">Event</h2>
+      <label>Title <input name="title" required maxlength="200"></label>
+      <label>Date <input name="date" type="date" required></label>
+      <label>Time (leave empty for all day) <input name="time" type="time"></label>
+      <label>Length in minutes <input name="duration" type="number" min="1" max="1440" required></label>
+      <label>Repeat
+        <select name="repeat">
+          <option value="none">Does not repeat</option>
+          <option value="daily">Every day</option>
+          <option value="weekly">Every week</option>
+        </select>
+      </label>
+      <label>Email reminder
+        <select name="remind_minutes">
+          <option value="">None</option>
+          <option value="10">10 minutes before</option>
+          <option value="60">1 hour before</option>
+          <option value="1440">1 day before</option>
+          <option value="2880">2 days before</option>
+          <option value="10080">1 week before</option>
+        </select>
+      </label>
+      <p class="error" id="event-error"></p>
+      <menu>
+        <button type="button" id="event-delete" class="danger">Delete</button>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog">
+    <form id="settings-form" method="dialog">
+      <h2>Email reminders</h2>
+      <label>Send reminders to <input name="email" type="email" placeholder="you@gmail.com"></label>
+      <p>The sending account is set up in <code>config.env</code>. See the README.</p>
+      <p id="settings-status" aria-live="polite"></p>
+      <menu>
+        <button type="button" id="test-email">Save and send test</button>
+        <button type="button" data-close>Close</button>
+        <button type="submit" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="picture-dialog">
+    <form id="picture-form" method="dialog">
+      <h2>Events found in your picture</h2>
+      <p>Text recognition makes mistakes. Check each date and title before adding.</p>
+      <div id="found"></div>
+      <details><summary>All text read from the picture</summary><pre id="ocr-text"></pre></details>
+      <p class="error" id="picture-error"></p>
+      <menu>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Add selected</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script src="/vendor/fullcalendar.min.js"></script>
+  <script src="/vendor/tesseract/tesseract.min.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

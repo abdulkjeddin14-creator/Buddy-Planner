@@ -1,0 +1,32 @@
+# Local configuration and credentials
+*.env
+!config.example.env
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# Local accounts, events, and generated databases
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db-*
+
+# Runtime, build, and temporary artifacts
+*.log
+*.pid
+*.tmp
+*.swp
+__pycache__/
+*.py[cod]
+.build/
+.swiftpm/
+DerivedData/
+.DS_Store
